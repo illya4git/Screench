@@ -12,6 +12,8 @@ mod paths;
 mod resources;
 mod settings;
 mod state;
+mod telegram;
+mod upload;
 mod win;
 
 use std::process::ExitCode;

@@ -28,6 +28,14 @@ directory = ""
 # strftime pattern, without extension. ".png" is appended; "_2", "_3"...
 # are added if the name is taken.
 filename = "%Y-%m-%d_%H-%M-%S"
+
+[telegram]
+# Send every shot as a PNG file to a private chat with a Telegram bot.
+# Easiest to set up in Settings, which fills in chat_id for you.
+enabled = false
+# From @BotFather.
+token = ""
+chat_id = 0
 "#;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +44,7 @@ filename = "%Y-%m-%d_%H-%M-%S"
 pub struct Config {
     pub hotkeys: Hotkeys,
     pub output: Output,
+    pub telegram: Telegram,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +62,35 @@ pub struct Output {
     pub file: bool,
     pub directory: String,
     pub filename: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Telegram {
+    pub enabled: bool,
+    pub token: String,
+    pub chat_id: i64,
+}
+
+/// Where to send shots, when Telegram output is on and set up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TelegramTarget {
+    pub token: String,
+    pub chat_id: i64,
+}
+
+impl Telegram {
+    /// Bot and chat are both known.
+    pub fn is_set_up(&self) -> bool {
+        !self.token.trim().is_empty() && self.chat_id != 0
+    }
+
+    pub fn target(&self) -> Option<TelegramTarget> {
+        (self.enabled && self.is_set_up()).then(|| TelegramTarget {
+            token: self.token.trim().to_string(),
+            chat_id: self.chat_id,
+        })
+    }
 }
 
 impl Default for Hotkeys {
@@ -235,6 +273,22 @@ mod tests {
     #[test]
     fn unknown_fields_rejected() {
         assert!(toml::from_str::<Config>("[output]\nclipbaord = false\n").is_err());
+    }
+
+    #[test]
+    fn telegram_target_needs_enabled_token_and_chat() {
+        let mut c = Config::default();
+        c.telegram.enabled = true;
+        // On but not set up yet is a valid state (the settings window passes
+        // through it); there is just nowhere to send to.
+        c.validate().unwrap();
+        assert_eq!(c.telegram.target(), None);
+        c.telegram.token = "1:abc".into();
+        assert_eq!(c.telegram.target(), None);
+        c.telegram.chat_id = 42;
+        assert_eq!(c.telegram.target().unwrap().chat_id, 42);
+        c.telegram.enabled = false;
+        assert_eq!(c.telegram.target(), None);
     }
 
     #[test]

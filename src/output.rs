@@ -1,9 +1,11 @@
 //! Background worker: PNG encoding, saving and clipboard, kept off the
-//! hotkey thread so the next keypress is never delayed.
+//! hotkey thread so the next keypress is never delayed. Telegram uploads
+//! are handed on to their own thread (see `upload`).
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -11,7 +13,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local};
 
-use crate::config;
+use crate::config::{self, TelegramTarget};
+use crate::upload::{Job, Uploader};
 use crate::win::capture::Image;
 use crate::win::clipboard;
 
@@ -19,6 +22,8 @@ pub struct Shot {
     pub image: Image,
     pub taken: DateTime<Local>,
     pub output: config::Output,
+    /// Set when Telegram output is on.
+    pub telegram: Option<TelegramTarget>,
 }
 
 pub struct Worker {
@@ -58,19 +63,40 @@ impl Drop for Worker {
     }
 }
 
+/// Name for the file in Telegram: the saved file's name, or the name it
+/// would have had.
+fn upload_name(shot: &Shot, saved: Option<&Path>) -> String {
+    saved
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| {
+            shot.output
+                .file_stem(&shot.taken)
+                .ok()
+                .map(|s| format!("{s}.png"))
+        })
+        .unwrap_or_else(|| "screenshot.png".into())
+}
+
 fn run(rx: Receiver<Shot>) {
+    // Started lazily: most setups never use it.
+    let mut uploader: Option<Uploader> = None;
     for shot in rx {
         let started = Instant::now();
         let png = match encode_png(&shot.image) {
-            Ok(png) => png,
+            Ok(png) => Arc::new(png),
             Err(e) => {
                 tracing::error!("encoding PNG failed: {e:#}");
                 continue;
             }
         };
+        let mut saved = None;
         if shot.output.file {
             match save(&shot, &png) {
-                Ok(path) => tracing::info!("saved {}", path.display()),
+                Ok(path) => {
+                    tracing::info!("saved {}", path.display());
+                    saved = Some(path);
+                }
                 Err(e) => tracing::error!("saving shot failed: {e:#}"),
             }
         }
@@ -79,6 +105,14 @@ fn run(rx: Receiver<Shot>) {
                 Ok(()) => tracing::info!("copied to clipboard"),
                 Err(e) => tracing::error!("copying to clipboard failed: {e:#}"),
             }
+        }
+        if let Some(target) = shot.telegram.clone() {
+            let file_name = upload_name(&shot, saved.as_deref());
+            uploader.get_or_insert_with(Uploader::spawn).submit(Job {
+                png: Arc::clone(&png),
+                file_name,
+                target,
+            });
         }
         tracing::debug!(
             "output for {}x{} done in {} ms ({} KiB PNG)",

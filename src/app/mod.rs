@@ -195,6 +195,9 @@ impl App {
         let Some(region) = requested.intersect(&screen) else {
             bail!("region {requested:?} is outside the screen {screen:?}");
         };
+        if self.config.telegram.enabled && !self.config.telegram.is_set_up() {
+            tracing::error!("Telegram is on but not set up; connect a chat in Settings");
+        }
         let taken = chrono::Local::now();
         let started = Instant::now();
         let image = capture::capture(region)?;
@@ -210,6 +213,7 @@ impl App {
             image,
             taken,
             output: self.config.output.clone(),
+            telegram: self.config.telegram.target(),
         });
         Ok(())
     }

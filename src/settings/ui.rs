@@ -5,13 +5,14 @@ use eframe::egui::{self, Color32, RichText, Ui};
 
 use super::record::{Recorded, Recorder};
 use super::store;
+use super::telegram::TelegramSection;
 use crate::config::{Action, Config};
 use crate::hotkey::Hotkey;
 use crate::paths::Paths;
 use crate::win::{hotkeys, keyboard, shell};
 
 const LABEL_WIDTH: f32 = 110.0;
-const FIELD_WIDTH: f32 = 220.0;
+pub(super) const FIELD_WIDTH: f32 = 220.0;
 /// Keyboard layout switches send no window event egui sees; recheck this often.
 const LAYOUT_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -30,6 +31,7 @@ pub struct SettingsApp {
     recording: Option<(Action, Recorder)>,
     hotkey_error: Option<(Action, String)>,
     save_error: Option<String>,
+    telegram: TelegramSection,
 }
 
 impl SettingsApp {
@@ -38,6 +40,7 @@ impl SettingsApp {
         if let Some(w) = &load_warning {
             tracing::warn!("{w}");
         }
+        let telegram = TelegramSection::new(&config.telegram);
         SettingsApp {
             paths,
             saved: config.clone(),
@@ -46,6 +49,7 @@ impl SettingsApp {
             recording: None,
             hotkey_error: None,
             save_error: None,
+            telegram,
         }
     }
 
@@ -233,6 +237,7 @@ impl SettingsApp {
                 }
             });
         });
+        self.telegram.ui(ui, &mut self.config.telegram);
     }
 
     fn footer(&mut self, ui: &mut Ui) {
@@ -259,7 +264,7 @@ impl SettingsApp {
 }
 
 /// Left-aligned label in the fixed-width label column.
-fn field_label(ui: &mut Ui, text: &str) {
+pub(super) fn field_label(ui: &mut Ui, text: &str) {
     ui.allocate_ui_with_layout(
         egui::vec2(LABEL_WIDTH, 20.0),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -270,7 +275,7 @@ fn field_label(ui: &mut Ui, text: &str) {
     );
 }
 
-fn indented(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+pub(super) fn indented(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
         add(ui);

@@ -9,15 +9,17 @@ publish = false
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "7.0"
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 png = "0.18"
 rfd = { version = "0.18", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
 toml = "1.2"
 toml_edit = "0.25"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "chrono", "registry"] }
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "json"] }
 
 [dependencies.windows]
 version = "0.101"

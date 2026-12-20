@@ -19,8 +19,9 @@ global hotkeys:
 
 - Corners can be set in any order, on any monitor; both corner pixels are included.
 - Corners persist after a capture, so pressing Capture again re-shoots the same region.
-- A shot goes to the clipboard (PNG and bitmap) and/or to
-  `Pictures\Screench\2026-12-20_14-02-37.png`; existing files are never overwritten.
+- A shot goes to the clipboard (PNG and bitmap), to
+  `Pictures\Screench\2026-12-20_14-02-37.png` (existing files are never
+  overwritten) and/or to a Telegram chat; each output can be switched off.
 
 Clicking the tray icon opens a menu with **Settings…**, **Recent errors**
 (with a link to the log) and **Quit**. Nothing else ever appears on screen:
@@ -35,6 +36,25 @@ press the new combination (Esc cancels). Any key works, including
 PrintScreen, F13–F24 and Win combinations. Combinations used by another
 action or taken by another app are rejected on the spot. Changes are saved
 and applied immediately.
+
+### Telegram
+
+Screench can send every shot, as a lossless PNG file, to your private chat
+with a Telegram bot:
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and paste its
+   token into Settings → Telegram.
+2. Click **Connect** and send `/start` to the bot. Screench picks up the
+   chat by itself and confirms in Telegram.
+3. **Send test message** checks the setup. Mute the chat in Telegram if you
+   don't want a notification popup per shot (messages are already silent).
+
+Uploads run in the background and never delay saving or the clipboard. A
+dropped connection is retried for about two minutes; anything that still
+fails shows up under Recent errors. The token is stored in `config.toml` in
+plain text (meant for a bot used only by Screench) and is kept out of the log.
+
+### Files
 
 Everything lives in `%APPDATA%\Screench\`:
 
@@ -62,6 +82,7 @@ accepting Microsoft's license for them.
 ```bash
 cargo xwin build --release           # target/x86_64-pc-windows-msvc/release/screench.exe
 ./scripts/test.sh                    # unit tests, run natively on Windows via WSL
+./scripts/test.sh -- --ignored       # also tests that talk to the real Telegram API
 cargo xwin clippy
 ```
 
@@ -86,13 +107,16 @@ src/
     hotkeys.rs        RegisterHotKey bookkeeping
     tray_menu.rs      tray menu items and commands
     watch.rs          folder change notifications (config hot-reload)
-  settings/           settings window: ui.rs, store.rs (comment-preserving
-                      config writes), record.rs (talks to the recorder helper)
+  settings/           settings window: ui.rs, telegram.rs (bot setup),
+                      store.rs (comment-preserving config writes),
+                      record.rs (talks to the recorder helper)
   win/                Win32 wrappers: capture, clipboard, tray, menu,
                       keyhook, shell, hotkeys
   config.rs           config format, defaults, validation, the Action list
   hotkey.rs           hotkey spec parsing ("Ctrl+Alt+[") ↔ virtual-key codes
   output.rs           worker thread: PNG encoding, saving, clipboard
+  upload.rs           Telegram upload thread with retries
+  telegram.rs         minimal Bot API client
   geom.rs, state.rs   rectangle math, corner state
   errors.rs           recent-errors list fed by the log
   paths.rs, logging.rs, resources.rs
