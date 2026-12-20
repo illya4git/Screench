@@ -190,6 +190,25 @@ impl std::str::FromStr for Hotkey {
     }
 }
 
+impl Hotkey {
+    /// Like `Display`, but `key_label` may name the key instead, e.g. with
+    /// the character the current keyboard layout prints on it.
+    pub fn display_with(&self, key_label: impl Fn(u32) -> Option<String>) -> String {
+        let mut out = String::new();
+        for (name, m) in MODIFIERS {
+            if self.mods & m != 0 {
+                out.push_str(name);
+                out.push('+');
+            }
+        }
+        match key_label(self.vk).or_else(|| key_name(self.vk)) {
+            Some(n) => out.push_str(&n),
+            None => out.push_str(&format!("VK0x{:02X}", self.vk)),
+        }
+        out
+    }
+}
+
 impl fmt::Display for Hotkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (name, m) in MODIFIERS {
@@ -284,6 +303,14 @@ mod tests {
             assert_eq!(hk(s).to_string(), s);
         }
         assert_eq!(hk("shift+ctrl+x").to_string(), "Ctrl+Shift+X");
+    }
+
+    #[test]
+    fn display_with_custom_key_labels() {
+        let label = |vk| (vk == 0xDB).then(|| "Х".to_string());
+        assert_eq!(hk("Ctrl+Alt+[").display_with(label), "Ctrl+Alt+Х");
+        assert_eq!(hk("Ctrl+Alt+F13").display_with(label), "Ctrl+Alt+F13");
+        assert_eq!(hk("Shift+Win+Z").display_with(|_| None), "Shift+Win+Z");
     }
 
     #[test]

@@ -8,10 +8,18 @@ use super::store;
 use crate::config::{Action, Config};
 use crate::hotkey::Hotkey;
 use crate::paths::Paths;
-use crate::win::{hotkeys, shell};
+use crate::win::{hotkeys, keyboard, shell};
 
 const LABEL_WIDTH: f32 = 110.0;
 const FIELD_WIDTH: f32 = 220.0;
+/// Keyboard layout switches send no window event egui sees; recheck this often.
+const LAYOUT_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A hotkey as the user's current keyboard layout names its keys.
+fn shown(hk: Hotkey) -> String {
+    let layout = keyboard::current_layout();
+    hk.display_with(|vk| keyboard::key_label(vk, layout))
+}
 
 pub struct SettingsApp {
     paths: Paths,
@@ -75,13 +83,20 @@ impl SettingsApp {
         let current = |a: Action| self.config.hotkeys.spec(a).parse::<Hotkey>().ok();
         for other in Action::ALL.into_iter().filter(|&a| a != action) {
             if current(other) == Some(hk) {
-                return Err(format!("{hk} is already used for \"{}\"", other.label()));
+                return Err(format!(
+                    "{} is already used for \"{}\"",
+                    shown(hk),
+                    other.label()
+                ));
             }
         }
         // Our own running instance holds the current bindings; only probe new ones.
         let held_by_us = Action::ALL.into_iter().any(|a| current(a) == Some(hk));
         if !held_by_us && !hotkeys::is_free(hk) {
-            return Err(format!("{hk} is taken by another app or by Windows"));
+            return Err(format!(
+                "{} is taken by another app or by Windows",
+                shown(hk)
+            ));
         }
         Ok(())
     }
@@ -108,13 +123,21 @@ impl SettingsApp {
             ui.horizontal(|ui| {
                 field_label(ui, action.label());
                 let recording = matches!(&self.recording, Some((a, _)) if *a == action);
+                let spec = self.config.hotkeys.spec(action);
+                // Layout names on the button; the stored, layout-independent
+                // spec on hover when they differ.
+                let display = spec.parse().map(shown).unwrap_or_else(|_| spec.to_string());
                 let text = if recording {
                     RichText::new("Press keys…").italics()
                 } else {
-                    RichText::new(self.config.hotkeys.spec(action)).monospace()
+                    RichText::new(&display).monospace()
                 };
                 let button = egui::Button::new(text).selected(recording);
-                if ui.add_sized([FIELD_WIDTH, 24.0], button).clicked() {
+                let mut response = ui.add_sized([FIELD_WIDTH, 24.0], button);
+                if display != spec && !recording {
+                    response = response.on_hover_text(format!("Saved as {spec}"));
+                }
+                if response.clicked() {
                     if recording {
                         self.recording = None;
                     } else {
@@ -240,6 +263,7 @@ impl eframe::App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_recording(&ctx);
+        ctx.request_repaint_after(LAYOUT_POLL);
         egui::CentralPanel::default_margins().show(ui, |ui| {
             if let Some(w) = &self.load_warning {
                 ui.colored_label(Color32::from_rgb(0xE0, 0xA0, 0x30), w);
