@@ -40,7 +40,9 @@ Everything lives in `%APPDATA%\Screench\`:
 
 - `config.toml`: settings. It can also be edited by hand; the running app
   picks up changes within a moment and reports invalid ones in the tray.
-- `screench.log`: the log, rotated to `screench.old.log` past 1 MB.
+- `screench.log`: the log, rotated to `screench.old.log` past 1 MB. Lines from
+  the settings window and its key-recorder helper are tagged `[settings]` and
+  `[recorder]`.
 
 To bind PrintScreen, first turn off *Settings → Accessibility → Keyboard →
 Use the Print screen key to open screen capture*; otherwise Windows keeps the key.

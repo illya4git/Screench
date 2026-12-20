@@ -69,7 +69,7 @@ fn run_resident() -> Result<()> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let paths = Paths::locate()?;
-    let _log_guard = logging::init(&paths);
+    let _log_guard = logging::init(&paths, logging::Role::Resident);
     let Some(_instance) = acquire_single_instance()? else {
         tracing::info!("another instance is already running; exiting");
         return Ok(());
@@ -78,8 +78,15 @@ fn run_resident() -> Result<()> {
     app::run(paths)
 }
 
+fn run_settings() -> Result<()> {
+    let paths = Paths::locate()?;
+    let _log_guard = logging::init(&paths, logging::Role::Settings);
+    settings::run(paths).inspect_err(|e| tracing::error!("settings window failed: {e:#}"))
+}
+
 /// Prints `key <spec>` or `cancel` for the settings window to read.
 fn run_record_hotkey() -> Result<()> {
+    let _log_guard = Paths::locate().map(|p| logging::init(&p, logging::Role::Recorder));
     let recorder = win::keyhook::Recorder::start(|| {})?;
     let line = match recorder.wait(settings::RECORD_TIMEOUT) {
         Some(win::keyhook::Recorded::Key(hk)) => format!("key {hk}"),
@@ -99,7 +106,7 @@ fn main() -> ExitCode {
     };
     let result = match mode {
         Mode::Resident => run_resident(),
-        Mode::Settings => settings::run(),
+        Mode::Settings => run_settings(),
         Mode::RecordHotkey => run_record_hotkey(),
         Mode::Quit => app::post_quit_to_running().map(|running| {
             if !running {

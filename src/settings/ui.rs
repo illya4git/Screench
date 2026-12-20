@@ -35,6 +35,9 @@ pub struct SettingsApp {
 impl SettingsApp {
     pub fn new(_cc: &eframe::CreationContext<'_>, paths: Paths) -> Self {
         let (config, load_warning) = store::load(&paths.config);
+        if let Some(w) = &load_warning {
+            tracing::warn!("{w}");
+        }
         SettingsApp {
             paths,
             saved: config.clone(),
@@ -52,7 +55,10 @@ impl SettingsApp {
         let ctx = ctx.clone();
         match Recorder::start(move || ctx.request_repaint()) {
             Ok(r) => self.recording = Some((action, r)),
-            Err(e) => self.hotkey_error = Some((action, format!("{e:#}"))),
+            Err(e) => {
+                tracing::error!("recording a hotkey for {} failed: {e:#}", action.name());
+                self.hotkey_error = Some((action, format!("{e:#}")));
+            }
         }
     }
 
@@ -74,7 +80,10 @@ impl SettingsApp {
         if let Recorded::Key(hk) = result {
             match self.check_binding(action, hk) {
                 Ok(()) => *self.config.hotkeys.spec_mut(action) = hk.to_string(),
-                Err(msg) => self.hotkey_error = Some((action, msg)),
+                Err(msg) => {
+                    tracing::info!("hotkey for {} rejected: {msg}", action.name());
+                    self.hotkey_error = Some((action, msg));
+                }
             }
         }
     }
@@ -101,6 +110,15 @@ impl SettingsApp {
         Ok(())
     }
 
+    /// Show an error under the form and log it. Saving is retried every
+    /// frame, so an error that repeats is logged only once.
+    fn set_error(&mut self, msg: String) {
+        if self.save_error.as_deref() != Some(msg.as_str()) {
+            tracing::error!("{msg}");
+            self.save_error = Some(msg);
+        }
+    }
+
     /// Write the config if it changed and is valid.
     fn autosave(&mut self) {
         if self.config == self.saved || self.config.validate().is_err() {
@@ -112,7 +130,7 @@ impl SettingsApp {
                 self.save_error = None;
                 self.load_warning = None;
             }
-            Err(e) => self.save_error = Some(format!("Couldn't save: {e:#}")),
+            Err(e) => self.set_error(format!("Couldn't save: {e:#}")),
         }
     }
 
@@ -225,13 +243,13 @@ impl SettingsApp {
             if ui.link("Open config file").clicked()
                 && let Err(e) = shell::edit(&self.paths.config)
             {
-                self.save_error = Some(format!("{e:#}"));
+                self.set_error(format!("{e:#}"));
             }
             ui.weak("·");
             if ui.link("Open log").clicked()
                 && let Err(e) = shell::open(&self.paths.log)
             {
-                self.save_error = Some(format!("{e:#}"));
+                self.set_error(format!("{e:#}"));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak("Changes apply immediately");

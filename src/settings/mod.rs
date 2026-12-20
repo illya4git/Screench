@@ -74,11 +74,11 @@ fn ico_png_rgba(ico: &[u8], want: u32) -> Option<(Vec<u8>, u32, u32)> {
     })
 }
 
-pub fn run() -> Result<()> {
+pub fn run(paths: Paths) -> Result<()> {
     if focus_existing() {
+        tracing::debug!("settings already open; focused it");
         return Ok(());
     }
-    let paths = Paths::locate()?;
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
