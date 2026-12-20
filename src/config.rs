@@ -37,6 +37,9 @@ filename = "%Y-%m-%d_%H-%M-%S"
 # chosen file here and fills both in.
 icon = "brackets"
 custom_icon = ""
+# Shown when hovering the tray icon; empty for no tooltip. At most 127
+# characters are shown.
+tooltip = "Screench"
 
 [telegram]
 # Send every shot as a PNG file to a private chat with a Telegram bot.
@@ -80,6 +83,8 @@ pub struct Tray {
     /// A preset name from `resources::TRAY_PRESETS`, or `CUSTOM_ICON`.
     pub icon: String,
     pub custom_icon: String,
+    /// Hover text; empty for none.
+    pub tooltip: String,
 }
 
 pub const CUSTOM_ICON: &str = "custom";
@@ -89,6 +94,7 @@ impl Default for Tray {
         Tray {
             icon: resources::TRAY_PRESETS[0].name.into(),
             custom_icon: String::new(),
+            tooltip: "Screench".into(),
         }
     }
 }

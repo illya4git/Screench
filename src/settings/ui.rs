@@ -311,6 +311,18 @@ impl SettingsApp {
                 "Follows the taskbar's light or dark theme."
             });
         });
+        ui.horizontal(|ui| {
+            field_label(ui, "Tooltip");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.config.tray.tooltip)
+                    .char_limit(127)
+                    .hint_text("none")
+                    .desired_width(FIELD_WIDTH),
+            );
+        });
+        indented(ui, |ui| {
+            ui.weak("Shown when hovering the tray icon. Leave empty for none.");
+        });
     }
 
     fn footer(&mut self, ui: &mut Ui) {

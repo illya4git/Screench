@@ -27,7 +27,8 @@ use crate::resources::{self, TrayPreset};
 /// Callback message the shell sends for icon clicks.
 pub const WM_APP_TRAY: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
-const TOOLTIP: &str = "Screench";
+/// `szTip` holds 128 UTF-16 units, including the terminating zero.
+const TOOLTIP_MAX: usize = 127;
 
 /// Everything the icon's pixels depend on; reloaded when it changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,18 +53,55 @@ pub struct Tray {
     hwnd: HWND,
     icon: HICON,
     look: Look,
+    tooltip: String,
+}
+
+/// The tooltip as `szTip` wants it: cut to fit (never mid-character),
+/// zero-terminated. `None` when empty, meaning no tooltip at all.
+fn tooltip_units(text: &str) -> Option<[u16; 128]> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut units = [0u16; 128];
+    let mut len = 0;
+    for c in text.chars() {
+        let mut buf = [0u16; 2];
+        let encoded = c.encode_utf16(&mut buf);
+        if len + encoded.len() > TOOLTIP_MAX {
+            break;
+        }
+        units[len..len + encoded.len()].copy_from_slice(encoded);
+        len += encoded.len();
+    }
+    Some(units)
 }
 
 impl Tray {
-    pub fn new(hwnd: HWND, choice: TrayIcon) -> Result<Tray> {
+    pub fn new(hwnd: HWND, choice: TrayIcon, tooltip: &str) -> Result<Tray> {
         let look = Look::current(choice);
         let mut tray = Tray {
             hwnd,
             icon: load(&look)?,
             look,
+            tooltip: tooltip.to_string(),
         };
         tray.add()?;
         Ok(tray)
+    }
+
+    /// Change the text shown on hover; empty turns the tooltip off.
+    pub fn set_tooltip(&mut self, tooltip: &str) -> Result<()> {
+        if tooltip == self.tooltip {
+            return Ok(());
+        }
+        self.tooltip = tooltip.to_string();
+        let d = self.data();
+        unsafe {
+            if !Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() {
+                bail!("updating the tray tooltip failed");
+            }
+        }
+        Ok(())
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -71,13 +109,16 @@ impl Tray {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
             uID: ICON_ID,
-            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: WM_APP_TRAY,
             hIcon: self.icon,
             ..Default::default()
         };
-        for (dst, src) in d.szTip.iter_mut().zip(TOOLTIP.encode_utf16()) {
-            *dst = src;
+        // Always send the text (an empty one clears an earlier tooltip);
+        // with NOTIFYICON_VERSION_4 the shell shows it only with NIF_SHOWTIP.
+        if let Some(units) = tooltip_units(&self.tooltip) {
+            d.szTip = units;
+            d.uFlags |= NIF_SHOWTIP;
         }
         d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         d
@@ -218,6 +259,20 @@ mod tests {
         unsafe {
             let _ = DestroyIcon(icon);
         }
+    }
+
+    #[test]
+    fn tooltip_text_fits_and_empty_means_none() {
+        assert_eq!(tooltip_units(""), None);
+        let units = tooltip_units("Screench").unwrap();
+        assert_eq!(&units[..9], &[83, 99, 114, 101, 101, 110, 99, 104, 0]);
+        let long = tooltip_units(&"x".repeat(500)).unwrap();
+        assert_eq!(long[TOOLTIP_MAX - 1], 'x' as u16);
+        assert_eq!(long[TOOLTIP_MAX], 0, "always zero-terminated");
+        // A character needing two UTF-16 units is never split.
+        let text = format!("{}😀", "x".repeat(TOOLTIP_MAX - 1));
+        let cut = tooltip_units(&text).unwrap();
+        assert_eq!(cut[TOOLTIP_MAX - 1], 0, "emoji dropped whole");
     }
 
     #[test]

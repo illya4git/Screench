@@ -74,17 +74,20 @@ impl App {
         match parsed {
             Ok(new) => {
                 let hotkeys_changed = new.hotkeys != self.config.hotkeys;
-                let tray_changed = new.tray != self.config.tray;
+                let icon_changed = new.tray.icon != self.config.tray.icon
+                    || new.tray.custom_icon != self.config.tray.custom_icon;
                 self.config = new;
                 if hotkeys_changed || startup {
                     self.hotkeys.replace(&self.config.hotkeys);
                 }
                 let icon = self.tray_icon();
-                if tray_changed
-                    && let Some(tray) = &mut self.tray
-                    && let Err(e) = tray.set_icon(icon)
-                {
-                    tracing::error!("changing the tray icon failed: {e:#}");
+                if let Some(tray) = &mut self.tray {
+                    if icon_changed && let Err(e) = tray.set_icon(icon) {
+                        tracing::error!("changing the tray icon failed: {e:#}");
+                    }
+                    if let Err(e) = tray.set_tooltip(&self.config.tray.tooltip) {
+                        tracing::error!("{e:#}");
+                    }
                 }
                 if !startup {
                     tracing::info!("config reloaded");
@@ -136,7 +139,8 @@ impl App {
         let result = match &mut self.tray {
             Some(tray) if taskbar_recreated => tray.add(),
             Some(_) => Ok(()),
-            None => Tray::new(self.hwnd, self.tray_icon()).map(|t| self.tray = Some(t)),
+            None => Tray::new(self.hwnd, self.tray_icon(), &self.config.tray.tooltip)
+                .map(|t| self.tray = Some(t)),
         };
         if let Err(e) = result {
             // Explorer may not be up yet; TaskbarCreated will bring us back.
