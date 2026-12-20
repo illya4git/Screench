@@ -119,6 +119,12 @@ fn key_from_name(s: &str) -> Option<u32> {
     if b.len() == 1 && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit()) {
         return Some(b[0] as u32);
     }
+    // Any other key, by virtual-key code: `VK0x7E`.
+    if let Some(hex) = upper.strip_prefix("VK0X") {
+        return u32::from_str_radix(hex, 16)
+            .ok()
+            .filter(|vk| (0x08..=0xFE).contains(vk) && !is_modifier_vk(*vk));
+    }
     if let Some(n) = upper.strip_prefix('F').and_then(|n| n.parse::<u32>().ok())
         && (1..=24).contains(&n)
     {
@@ -136,6 +142,11 @@ fn key_from_name(s: &str) -> Option<u32> {
         .chain(KEY_ALIASES)
         .find(|(n, _)| n.eq_ignore_ascii_case(s))
         .map(|&(_, vk)| vk)
+}
+
+/// Shift, Ctrl, Alt and Win keys, generic and left/right variants.
+pub fn is_modifier_vk(vk: u32) -> bool {
+    matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
 }
 
 /// Canonical display name for a virtual-key code, if it is one we support.
@@ -188,7 +199,7 @@ impl fmt::Display for Hotkey {
         }
         match key_name(self.vk) {
             Some(n) => f.write_str(&n),
-            None => write!(f, "VK{:#04X}", self.vk),
+            None => write!(f, "VK0x{:02X}", self.vk),
         }
     }
 }
@@ -232,6 +243,17 @@ mod tests {
         assert_eq!(hk("F13"), Hotkey { mods: 0, vk: 0x7C });
         assert_eq!(hk("F24"), Hotkey { mods: 0, vk: 0x87 });
         assert_eq!(hk("a"), Hotkey { mods: 0, vk: 0x41 });
+        // Keys without a name round-trip through their code.
+        let oem_102 = Hotkey {
+            mods: MOD_CONTROL,
+            vk: 0xE2,
+        };
+        assert_eq!(oem_102.to_string(), "Ctrl+VK0xE2");
+        assert_eq!(hk("Ctrl+vk0xe2"), oem_102);
+        assert!(
+            "VK0xA2".parse::<Hotkey>().is_err(),
+            "modifier keys can't be the key"
+        );
     }
 
     #[test]

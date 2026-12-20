@@ -6,7 +6,9 @@ mod config;
 mod errors;
 mod geom;
 mod hotkey;
+mod icon;
 mod output;
+mod settings;
 mod state;
 mod win;
 
@@ -77,6 +79,20 @@ fn acquire_single_instance() -> Result<Option<HANDLE>> {
 fn run() -> Result<ExitCode> {
     match std::env::args().nth(1).as_deref() {
         None => {}
+        Some("--record-hotkey") => {
+            // Helper for the settings window: prints `key <spec>` or `cancel`.
+            let recorder = win::keyhook::Recorder::start(|| {})?;
+            let line = match recorder.wait(settings::RECORD_TIMEOUT) {
+                Some(win::keyhook::Recorded::Key(hk)) => format!("key {hk}"),
+                _ => "cancel".to_string(),
+            };
+            println!("{line}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("--settings") => {
+            settings::run()?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Some("--quit") => {
             if !app::post_quit_to_running()? {
                 eprintln!("Screench is not running");
@@ -84,7 +100,7 @@ fn run() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         Some(other) => {
-            eprintln!("unknown argument `{other}`; usage: screench [--quit]");
+            eprintln!("unknown argument `{other}`; usage: screench [--settings | --quit]");
             return Ok(ExitCode::from(2));
         }
     }

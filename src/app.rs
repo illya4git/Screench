@@ -25,11 +25,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, FindWindowW,
-    KillTimer, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT,
-    RegisterClassW, RegisterWindowMessageW, SetTimer, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_QUIT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DispatchMessageW, EndMenu, FindWindowW, KillTimer, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
+    PeekMessageW, PostMessageW, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW, SetTimer,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_QUIT,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -338,11 +338,18 @@ impl App {
         }
     }
 
+    /// Launch the settings window as its own process (it focuses an
+    /// already-open one itself).
     fn open_settings(&mut self) {
-        let result =
-            config::ensure_exists(&self.config_path).and_then(|()| shell::edit(&self.config_path));
+        let result = std::env::current_exe().and_then(|exe| {
+            // We were just clicked, so we may hand foreground rights on.
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+            }
+            std::process::Command::new(exe).arg("--settings").spawn()
+        });
         if let Err(e) = result {
-            tracing::error!("opening settings failed: {e:#}");
+            tracing::error!("opening settings failed: {e}");
         }
     }
 

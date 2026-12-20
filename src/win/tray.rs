@@ -134,33 +134,6 @@ fn system_uses_light_theme() -> bool {
     r == ERROR_SUCCESS && value != 0
 }
 
-/// Coverage mask (true = ink) for an `s`×`s` glyph, row-major.
-/// Rounded per size rather than scaled, so every size stays pixel-crisp.
-fn glyph(s: i32) -> Vec<bool> {
-    let round = |v: f64| v.round() as i32;
-    let t = round(s as f64 / 8.0).max(1); // stroke
-    let m = round(s as f64 / 16.0); // margin
-    let len = round(s as f64 * 6.0 / 16.0); // bracket arm
-    let mut c = round(s as f64 / 4.0); // centre dot
-    if (s - c) % 2 != 0 {
-        c += 1; // keep the dot exactly centred
-    }
-    let o = (s - c) / 2;
-    let mut out = Vec::with_capacity((s * s) as usize);
-    for y in 0..s {
-        for x in 0..s {
-            // Fold into the top-left quadrant: one bracket, mirrored four ways.
-            let fx = x.min(s - 1 - x);
-            let fy = y.min(s - 1 - y);
-            let arm = |a: i32, b: i32| (m..m + t).contains(&a) && (m..m + len).contains(&b);
-            let bracket = arm(fy, fx) || arm(fx, fy);
-            let dot = (o..o + c).contains(&x) && (o..o + c).contains(&y);
-            out.push(bracket || dot);
-        }
-    }
-    out
-}
-
 fn create_icon(look: Look) -> Result<HICON> {
     let s = look.size;
     let (r, g, b) = if look.light_taskbar {
@@ -184,7 +157,7 @@ fn create_icon(look: Look) -> Result<HICON> {
         let mut bits: *mut c_void = std::ptr::null_mut();
         let color = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
         let pixels = std::slice::from_raw_parts_mut(bits as *mut [u8; 4], (s * s) as usize);
-        for (px, ink) in pixels.iter_mut().zip(glyph(s)) {
+        for (px, ink) in pixels.iter_mut().zip(crate::icon::glyph(s)) {
             *px = if ink { [b, g, r, 0xFF] } else { [0; 4] };
         }
         // With a 32-bit colour bitmap the alpha channel decides; the mask is unused.
@@ -199,58 +172,5 @@ fn create_icon(look: Look) -> Result<HICON> {
         let _ = DeleteObject(color.into());
         let _ = DeleteObject(mask.into());
         Ok(icon?)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn render(s: i32) -> String {
-        glyph(s)
-            .chunks(s as usize)
-            .map(|row| {
-                row.iter()
-                    .map(|&p| if p { '#' } else { '.' })
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    #[test]
-    fn glyph_16() {
-        let expected = "\
-................
-.######..######.
-.######..######.
-.##..........##.
-.##..........##.
-.##..........##.
-.##...####...##.
-......####......
-......####......
-.##...####...##.
-.##..........##.
-.##..........##.
-.##..........##.
-.######..######.
-.######..######.
-................";
-        assert_eq!(render(16), expected);
-    }
-
-    #[test]
-    fn glyph_symmetric_at_common_sizes() {
-        for s in [16, 20, 24, 32, 40, 48] {
-            let g = glyph(s);
-            let at = |x: i32, y: i32| g[(y * s + x) as usize];
-            for y in 0..s {
-                for x in 0..s {
-                    assert_eq!(at(x, y), at(s - 1 - x, y), "size {s} not mirror-symmetric");
-                    assert_eq!(at(x, y), at(x, s - 1 - y), "size {s} not flip-symmetric");
-                }
-            }
-        }
     }
 }
