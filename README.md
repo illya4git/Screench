@@ -88,6 +88,11 @@ cargo xwin clippy
 
 Debug builds keep a console window with the log; release builds have none.
 
+The C runtime is linked statically (see `.cargo/config.toml`), so the
+release exe runs on any Windows 10 (1703+) or 11 machine as is: copy
+`screench.exe` and run it, no Visual C++ Redistributable needed. Share the
+exe only, never your `config.toml`, which holds your Telegram bot token.
+
 ## How it's put together
 
 One executable, three roles chosen by the first argument:
