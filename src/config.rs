@@ -1,4 +1,4 @@
-//! `%APPDATA%\Screench\config.toml`. Created with defaults on first run.
+//! config.toml: format, defaults, parsing and validation.
 
 use std::path::{Path, PathBuf};
 
@@ -76,7 +76,10 @@ impl Default for Output {
     }
 }
 
-/// The three bindable actions, in a fixed order.
+/// The bindable actions, in display order. Adding one means: a variant
+/// here, its `name`/`label`, a field in `Hotkeys` (with a default and a
+/// line in DEFAULT_CONFIG), its arms in `spec`/`spec_mut`, and handling
+/// it in `app`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     CornerA,
@@ -87,11 +90,21 @@ pub enum Action {
 impl Action {
     pub const ALL: [Action; 3] = [Action::CornerA, Action::CornerB, Action::Capture];
 
+    /// Key in config.toml.
     pub fn name(self) -> &'static str {
         match self {
             Action::CornerA => "corner_a",
             Action::CornerB => "corner_b",
             Action::Capture => "capture",
+        }
+    }
+
+    /// Human-readable name for the settings window.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::CornerA => "Set corner A",
+            Action::CornerB => "Set corner B",
+            Action::Capture => "Capture",
         }
     }
 }
@@ -105,22 +118,30 @@ impl Hotkeys {
         }
     }
 
+    pub fn spec_mut(&mut self, action: Action) -> &mut String {
+        match action {
+            Action::CornerA => &mut self.corner_a,
+            Action::CornerB => &mut self.corner_b,
+            Action::Capture => &mut self.capture,
+        }
+    }
+
     /// Parse all bindings; fails on the first bad spec or on duplicates.
-    pub fn parse(&self) -> Result<[(Action, Hotkey); 3]> {
-        let mut out = [(Action::CornerA, Hotkey { mods: 0, vk: 0 }); 3];
-        for (i, action) in Action::ALL.into_iter().enumerate() {
+    pub fn parse(&self) -> Result<Vec<(Action, Hotkey)>> {
+        let mut out: Vec<(Action, Hotkey)> = Vec::with_capacity(Action::ALL.len());
+        for action in Action::ALL {
             let hk: Hotkey = self
                 .spec(action)
                 .parse()
                 .with_context(|| format!("hotkeys.{}", action.name()))?;
-            if let Some((other, _)) = out[..i].iter().find(|(_, h)| *h == hk) {
+            if let Some((other, _)) = out.iter().find(|(_, h)| *h == hk) {
                 bail!(
                     "hotkeys.{} and hotkeys.{} are both {hk}",
                     other.name(),
                     action.name()
                 );
             }
-            out[i] = (action, hk);
+            out.push((action, hk));
         }
         Ok(out)
     }
@@ -171,12 +192,6 @@ impl Config {
     }
 }
 
-pub fn app_dir() -> Result<PathBuf> {
-    Ok(dirs::config_dir()
-        .context("%APPDATA% not found")?
-        .join("Screench"))
-}
-
 /// Create the config file with defaults if it doesn't exist.
 pub fn ensure_exists(path: &Path) -> Result<()> {
     if !path.exists() {
@@ -224,8 +239,10 @@ mod tests {
 
     #[test]
     fn duplicate_hotkeys_rejected() {
-        let mut h = Hotkeys::default();
-        h.capture = "ctrl+alt+[".into();
+        let h = Hotkeys {
+            capture: "ctrl+alt+[".into(),
+            ..Default::default()
+        };
         let err = h.parse().unwrap_err().to_string();
         assert!(err.contains("corner_a") && err.contains("capture"), "{err}");
     }

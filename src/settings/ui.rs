@@ -1,22 +1,20 @@
 //! The settings window. Every valid change is written to config.toml at
 //! once; invalid input is flagged next to the field and not written.
 
-use std::path::PathBuf;
-
 use eframe::egui::{self, Color32, RichText, Ui};
 
 use super::record::{Recorded, Recorder};
 use super::store;
 use crate::config::{Action, Config};
 use crate::hotkey::Hotkey;
+use crate::paths::Paths;
 use crate::win::{hotkeys, shell};
 
 const LABEL_WIDTH: f32 = 110.0;
 const FIELD_WIDTH: f32 = 220.0;
 
 pub struct SettingsApp {
-    config_path: PathBuf,
-    log_path: PathBuf,
+    paths: Paths,
     config: Config,
     /// What config.toml holds (as far as we know); used to detect edits.
     saved: Config,
@@ -26,28 +24,11 @@ pub struct SettingsApp {
     save_error: Option<String>,
 }
 
-fn label(action: Action) -> &'static str {
-    match action {
-        Action::CornerA => "Set corner A",
-        Action::CornerB => "Set corner B",
-        Action::Capture => "Capture",
-    }
-}
-
-fn spec_mut(config: &mut Config, action: Action) -> &mut String {
-    match action {
-        Action::CornerA => &mut config.hotkeys.corner_a,
-        Action::CornerB => &mut config.hotkeys.corner_b,
-        Action::Capture => &mut config.hotkeys.capture,
-    }
-}
-
 impl SettingsApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>, config_path: PathBuf, log_path: PathBuf) -> Self {
-        let (config, load_warning) = store::load(&config_path);
+    pub fn new(_cc: &eframe::CreationContext<'_>, paths: Paths) -> Self {
+        let (config, load_warning) = store::load(&paths.config);
         SettingsApp {
-            config_path,
-            log_path,
+            paths,
             saved: config.clone(),
             config,
             load_warning,
@@ -84,7 +65,7 @@ impl SettingsApp {
         self.recording = None;
         if let Recorded::Key(hk) = result {
             match self.check_binding(action, hk) {
-                Ok(()) => *spec_mut(&mut self.config, action) = hk.to_string(),
+                Ok(()) => *self.config.hotkeys.spec_mut(action) = hk.to_string(),
                 Err(msg) => self.hotkey_error = Some((action, msg)),
             }
         }
@@ -94,7 +75,7 @@ impl SettingsApp {
         let current = |a: Action| self.config.hotkeys.spec(a).parse::<Hotkey>().ok();
         for other in Action::ALL.into_iter().filter(|&a| a != action) {
             if current(other) == Some(hk) {
-                return Err(format!("{hk} is already used for \"{}\"", label(other)));
+                return Err(format!("{hk} is already used for \"{}\"", other.label()));
             }
         }
         // Our own running instance holds the current bindings; only probe new ones.
@@ -110,7 +91,7 @@ impl SettingsApp {
         if self.config == self.saved || self.config.validate().is_err() {
             return;
         }
-        match store::save(&self.config_path, &self.config) {
+        match store::save(&self.paths.config, &self.config) {
             Ok(()) => {
                 self.saved = self.config.clone();
                 self.save_error = None;
@@ -125,7 +106,7 @@ impl SettingsApp {
         ui.add_space(4.0);
         for action in Action::ALL {
             ui.horizontal(|ui| {
-                field_label(ui, label(action));
+                field_label(ui, action.label());
                 let recording = matches!(&self.recording, Some((a, _)) if *a == action);
                 let text = if recording {
                     RichText::new("Press keys…").italics()
@@ -219,13 +200,13 @@ impl SettingsApp {
         }
         ui.horizontal(|ui| {
             if ui.link("Open config file").clicked()
-                && let Err(e) = shell::edit(&self.config_path)
+                && let Err(e) = shell::edit(&self.paths.config)
             {
                 self.save_error = Some(format!("{e:#}"));
             }
             ui.weak("·");
             if ui.link("Open log").clicked()
-                && let Err(e) = shell::open(&self.log_path)
+                && let Err(e) = shell::open(&self.paths.log)
             {
                 self.save_error = Some(format!("{e:#}"));
             }

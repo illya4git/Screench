@@ -33,40 +33,59 @@ pub fn load(path: &Path) -> (Config, Option<String>) {
     }
 }
 
-fn set(doc: &mut DocumentMut, table: &str, key: &str, value: impl Into<Value>) {
-    if !doc.contains_table(table) {
-        doc.insert(table, Item::Table(Table::new()));
+/// Same TOML value, ignoring how it's written (quotes, escapes, spacing).
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::String(x), Value::String(y)) => x.value() == y.value(),
+        (Value::Boolean(x), Value::Boolean(y)) => x.value() == y.value(),
+        (Value::Integer(x), Value::Integer(y)) => x.value() == y.value(),
+        (Value::Float(x), Value::Float(y)) => x.value() == y.value(),
+        _ => a.to_string().trim() == b.to_string().trim(),
     }
-    let table = doc[table].as_table_mut().expect("checked above");
-    let mut value = value.into();
-    match table.get_mut(key) {
-        Some(Item::Value(old)) => {
-            // Keep the spacing and trailing comment around the old value.
-            *value.decor_mut() = old.decor().clone();
-            *old = value;
-        }
-        _ => {
-            table.insert(key, Item::Value(value));
+}
+
+/// Copy every value from `src` into `dst`. Values that didn't change are
+/// left untouched; changed ones keep their surrounding spacing and comment.
+fn merge(dst: &mut Table, src: &Table) {
+    for (key, item) in src.iter() {
+        match item {
+            Item::Table(sub) => {
+                if !dst.get(key).is_some_and(Item::is_table) {
+                    dst.insert(key, Item::Table(Table::new()));
+                }
+                merge(dst[key].as_table_mut().expect("ensured above"), sub);
+            }
+            Item::Value(new) => match dst.get_mut(key) {
+                Some(Item::Value(old)) if same_value(old, new) => {}
+                Some(Item::Value(old)) => {
+                    let decor = old.decor().clone();
+                    *old = new.clone();
+                    *old.decor_mut() = decor;
+                }
+                _ => {
+                    let mut new = new.clone();
+                    new.decor_mut().clear();
+                    dst.insert(key, Item::Value(new));
+                }
+            },
+            _ => {}
         }
     }
 }
 
 /// Apply `config` to the TOML text, keeping everything else as it was.
+/// Generic over the config's fields: new settings need no changes here.
 pub fn update_text(text: &str, config: &Config) -> String {
     let mut doc: DocumentMut = text.parse().unwrap_or_else(|_| {
         DEFAULT_CONFIG
             .parse()
             .expect("default config is valid TOML")
     });
-    let h = &config.hotkeys;
-    set(&mut doc, "hotkeys", "corner_a", h.corner_a.as_str());
-    set(&mut doc, "hotkeys", "corner_b", h.corner_b.as_str());
-    set(&mut doc, "hotkeys", "capture", h.capture.as_str());
-    let o = &config.output;
-    set(&mut doc, "output", "clipboard", o.clipboard);
-    set(&mut doc, "output", "file", o.file);
-    set(&mut doc, "output", "directory", o.directory.as_str());
-    set(&mut doc, "output", "filename", o.filename.as_str());
+    let fresh: DocumentMut = toml::to_string(config)
+        .expect("config serializes")
+        .parse()
+        .expect("serialized config is valid TOML");
+    merge(doc.as_table_mut(), fresh.as_table());
     doc.to_string()
 }
 
@@ -118,6 +137,18 @@ mod tests {
         assert!(out.contains("file = true # mine"), "{out}");
         let parsed: Config = toml::from_str(&out).unwrap();
         assert_eq!(parsed, Config::default());
+    }
+
+    #[test]
+    fn unchanged_values_keep_their_spelling() {
+        let text = "[output]\ndirectory = 'D:\\Shots'\n";
+        let mut c: Config = toml::from_str(text).unwrap();
+        assert_eq!(c.output.directory, r"D:\Shots");
+        assert!(update_text(text, &c).contains(r"directory = 'D:\Shots'"));
+        c.output.directory = r"E:\New".into();
+        let out = update_text(text, &c);
+        let parsed: Config = toml::from_str(&out).unwrap();
+        assert_eq!(parsed.output.directory, r"E:\New", "{out}");
     }
 
     #[test]

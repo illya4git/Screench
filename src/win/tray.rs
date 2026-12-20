@@ -1,15 +1,12 @@
-//! Notification-area icon. The glyph (four corner brackets around a dot) is
-//! drawn in code at the exact tray size, monochrome like the system icons:
-//! white on a dark taskbar, near-black on a light one.
+//! Notification-area icon. Monochrome like the system icons: white on a
+//! dark taskbar, near-black on a light one, loaded at the exact tray size
+//! from the icons embedded in the exe (see assets/ and build.rs).
 
 use std::ffi::c_void;
 
 use anyhow::{Result, bail};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteObject, HBITMAP,
-};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
@@ -17,9 +14,11 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON, WM_APP,
+    DestroyIcon, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXSMICON, WM_APP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
+
+use crate::resources;
 
 /// Callback message the shell sends for icon clicks.
 pub const WM_APP_TRAY: u32 = WM_APP + 2;
@@ -135,42 +134,45 @@ fn system_uses_light_theme() -> bool {
 }
 
 fn create_icon(look: Look) -> Result<HICON> {
-    let s = look.size;
-    let (r, g, b) = if look.light_taskbar {
-        (0x1C, 0x1C, 0x1C)
+    let id = if look.light_taskbar {
+        resources::ICON_TRAY_LIGHT
     } else {
-        (0xFF, 0xFF, 0xFF)
+        resources::ICON_TRAY_DARK
     };
     unsafe {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: s,
-                biHeight: -s,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let color = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
-        let pixels = std::slice::from_raw_parts_mut(bits as *mut [u8; 4], (s * s) as usize);
-        for (px, ink) in pixels.iter_mut().zip(crate::icon::glyph(s)) {
-            *px = if ink { [b, g, r, 0xFF] } else { [0; 4] };
+        let module = GetModuleHandleW(None)?;
+        // MAKEINTRESOURCE: a numeric id passed in place of a name.
+        let name = PCWSTR(id as usize as *const u16);
+        // Picks the closest size in the .ico; the assets cover 100–300% scaling.
+        let handle = LoadImageW(
+            Some(module.into()),
+            name,
+            IMAGE_ICON,
+            look.size,
+            look.size,
+            LR_DEFAULTCOLOR,
+        )?;
+        Ok(HICON(handle.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_icons_load_from_embedded_resources() {
+        for light_taskbar in [false, true] {
+            for size in [16, 20, 24, 32, 48] {
+                let icon = create_icon(Look {
+                    size,
+                    light_taskbar,
+                })
+                .unwrap_or_else(|e| panic!("size {size}, light {light_taskbar}: {e}"));
+                unsafe {
+                    let _ = DestroyIcon(icon);
+                }
+            }
         }
-        // With a 32-bit colour bitmap the alpha channel decides; the mask is unused.
-        let mask_bits = vec![0u8; ((s + 15) / 16 * 2 * s) as usize];
-        let mask: HBITMAP = CreateBitmap(s, s, 1, 1, Some(mask_bits.as_ptr() as *const c_void));
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: true.into(),
-            hbmMask: mask,
-            hbmColor: color,
-            ..Default::default()
-        });
-        let _ = DeleteObject(color.into());
-        let _ = DeleteObject(mask.into());
-        Ok(icon?)
     }
 }

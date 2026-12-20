@@ -6,21 +6,17 @@ mod config;
 mod errors;
 mod geom;
 mod hotkey;
-mod icon;
+mod logging;
 mod output;
+mod paths;
+mod resources;
 mod settings;
 mod state;
 mod win;
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
-use std::path::Path;
-
-use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::fmt::time::ChronoLocal;
-use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
-use tracing_subscriber::prelude::*;
+use anyhow::Result;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
@@ -28,41 +24,32 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::core::w;
 
-const LOG_FILE: &str = "screench.log";
-const OLD_LOG_FILE: &str = "screench.old.log";
-const LOG_MAX_BYTES: u64 = 1024 * 1024;
+use crate::paths::Paths;
 
-/// Keep the log bounded: past the limit, the current log becomes the old one.
-fn rotate_log(dir: &Path) {
-    let log = dir.join(LOG_FILE);
-    if std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
-        let _ = std::fs::rename(&log, dir.join(OLD_LOG_FILE));
-    }
+const USAGE: &str = "usage: screench [--settings | --quit]";
+
+/// What this process is for; picked by the first argument.
+enum Mode {
+    /// No argument: the resident process with hotkeys and the tray icon.
+    Resident,
+    /// `--settings`: the settings window.
+    Settings,
+    /// `--quit`: ask the running instance to exit.
+    Quit,
+    /// `--record-hotkey`: internal helper for the settings window.
+    RecordHotkey,
 }
 
-fn init_logging(dir: &Path) -> tracing_appender::non_blocking::WorkerGuard {
-    rotate_log(dir);
-    let (file, guard) =
-        tracing_appender::non_blocking(tracing_appender::rolling::never(dir, LOG_FILE));
-    let (writer, level) = if cfg!(debug_assertions) {
-        (
-            BoxMakeWriter::new(file.and(std::io::stderr)),
-            LevelFilter::DEBUG,
-        )
-    } else {
-        (BoxMakeWriter::new(file), LevelFilter::INFO)
-    };
-    let fmt = tracing_subscriber::fmt::layer()
-        .with_ansi(false)
-        .with_target(false)
-        .with_timer(ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".into()))
-        .with_writer(writer)
-        .with_filter(level);
-    tracing_subscriber::registry()
-        .with(fmt)
-        .with(errors::RecentErrorsLayer)
-        .init();
-    guard
+impl Mode {
+    fn from_args() -> Result<Mode, String> {
+        match std::env::args().nth(1).as_deref() {
+            None => Ok(Mode::Resident),
+            Some("--settings") => Ok(Mode::Settings),
+            Some("--quit") => Ok(Mode::Quit),
+            Some("--record-hotkey") => Ok(Mode::RecordHotkey),
+            Some(other) => Err(format!("unknown argument `{other}`; {USAGE}")),
+        }
+    }
 }
 
 /// Held for the process lifetime; a second instance sees ERROR_ALREADY_EXISTS.
@@ -76,57 +63,52 @@ fn acquire_single_instance() -> Result<Option<HANDLE>> {
     }
 }
 
-fn run() -> Result<ExitCode> {
-    match std::env::args().nth(1).as_deref() {
-        None => {}
-        Some("--record-hotkey") => {
-            // Helper for the settings window: prints `key <spec>` or `cancel`.
-            let recorder = win::keyhook::Recorder::start(|| {})?;
-            let line = match recorder.wait(settings::RECORD_TIMEOUT) {
-                Some(win::keyhook::Recorded::Key(hk)) => format!("key {hk}"),
-                _ => "cancel".to_string(),
-            };
-            println!("{line}");
-            return Ok(ExitCode::SUCCESS);
-        }
-        Some("--settings") => {
-            settings::run()?;
-            return Ok(ExitCode::SUCCESS);
-        }
-        Some("--quit") => {
-            if !app::post_quit_to_running()? {
-                eprintln!("Screench is not running");
-            }
-            return Ok(ExitCode::SUCCESS);
-        }
-        Some(other) => {
-            eprintln!("unknown argument `{other}`; usage: screench [--settings | --quit]");
-            return Ok(ExitCode::from(2));
-        }
-    }
-
+fn run_resident() -> Result<()> {
     // Must precede any window or coordinate call: physical pixels everywhere.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-
-    let dir = config::app_dir()?;
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let _log_guard = init_logging(&dir);
-
+    let paths = Paths::locate()?;
+    let _log_guard = logging::init(&paths);
     let Some(_instance) = acquire_single_instance()? else {
         tracing::info!("another instance is already running; exiting");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(());
     };
-
     tracing::info!("Screench {} starting", env!("CARGO_PKG_VERSION"));
-    app::run(&dir, dir.join(LOG_FILE))?;
-    Ok(ExitCode::SUCCESS)
+    app::run(paths)
+}
+
+/// Prints `key <spec>` or `cancel` for the settings window to read.
+fn run_record_hotkey() -> Result<()> {
+    let recorder = win::keyhook::Recorder::start(|| {})?;
+    let line = match recorder.wait(settings::RECORD_TIMEOUT) {
+        Some(win::keyhook::Recorded::Key(hk)) => format!("key {hk}"),
+        _ => "cancel".to_string(),
+    };
+    println!("{line}");
+    Ok(())
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(code) => code,
+    let mode = match Mode::from_args() {
+        Ok(m) => m,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match mode {
+        Mode::Resident => run_resident(),
+        Mode::Settings => settings::run(),
+        Mode::RecordHotkey => run_record_hotkey(),
+        Mode::Quit => app::post_quit_to_running().map(|running| {
+            if !running {
+                eprintln!("Screench is not running");
+            }
+        }),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("fatal: {e:#}");
             eprintln!("fatal: {e:#}");
