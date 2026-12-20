@@ -37,6 +37,11 @@ PrintScreen, F13–F24 and Win combinations. Combinations used by another
 action or taken by another app are rejected on the spot. Changes are saved
 and applied immediately.
 
+Under **Appearance**, the tray icon can be a built-in preset (which follows
+the taskbar's light or dark theme) or your own `.ico` file, shown as is.
+Settings copies the chosen file into the app folder, so moving the original
+doesn't break the tray; a file that fails to load falls back to the default.
+
 ### Telegram
 
 Screench can send every shot, as a lossless PNG file, to your private chat
@@ -125,7 +130,7 @@ src/
   geom.rs, state.rs   rectangle math, corner state
   errors.rs           recent-errors list fed by the log
   paths.rs, logging.rs, resources.rs
-assets/               icons, embedded into the exe by build.rs
+assets/               app icon and tray icon presets, embedded by build.rs
 ```
 
 ### Design notes
@@ -154,6 +159,14 @@ Add a variant to `config::Action` and fill in the places its doc comment
 lists (`name`, `label`, a `Hotkeys` field with its default and a line in
 `DEFAULT_CONFIG`, `spec`/`spec_mut`), then handle it in `App::on_hotkey`.
 The settings window, registration and validation pick it up from `Action::ALL`.
+
+### Adding a tray icon preset
+
+Put two `.ico` files in `assets/tray/` (a white glyph for dark taskbars and a
+dark one for light taskbars, ideally with 16, 20, 24, 28, 32, 40, 48 and 64 px
+images) and add a line to `TRAY_PRESETS` in `src/resources.rs` with a name,
+a label and two unused resource ids. The build embeds them and the settings
+window lists them.
 
 ### Testing on Windows from WSL
 

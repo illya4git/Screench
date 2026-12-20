@@ -5,6 +5,7 @@
 mod record;
 mod store;
 mod telegram;
+mod tray_icon;
 mod ui;
 
 use std::sync::Arc;
@@ -84,7 +85,7 @@ pub fn run(paths: Paths) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(WINDOW_TITLE)
-            .with_inner_size([480.0, 545.0])
+            .with_inner_size([480.0, 640.0])
             .with_resizable(false)
             .with_maximize_button(false)
             .with_icon(Arc::new(window_icon())),

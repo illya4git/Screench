@@ -6,9 +6,12 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use super::record::{Recorded, Recorder};
 use super::store;
 use super::telegram::TelegramSection;
+use super::tray_icon;
+use crate::config::CUSTOM_ICON;
 use crate::config::{Action, Config};
 use crate::hotkey::Hotkey;
 use crate::paths::Paths;
+use crate::resources::TRAY_PRESETS;
 use crate::win::{hotkeys, keyboard, shell};
 
 const LABEL_WIDTH: f32 = 110.0;
@@ -240,6 +243,76 @@ impl SettingsApp {
         self.telegram.ui(ui, &mut self.config.telegram);
     }
 
+    /// Pick a custom tray icon file, copy it in and switch to it.
+    fn choose_custom_icon(&mut self) {
+        let Some(source) = rfd::FileDialog::new()
+            .set_title("Tray icon")
+            .add_filter("Icon", &["ico"])
+            .pick_file()
+        else {
+            return;
+        };
+        match tray_icon::import(&self.paths.dir, &source) {
+            Ok(name) => {
+                // Keep the file the running app still shows until it reloads.
+                tray_icon::remove_unused(&self.paths.dir, &[&name, &self.saved.tray.custom_icon]);
+                self.config.tray.icon = CUSTOM_ICON.into();
+                self.config.tray.custom_icon = name;
+            }
+            Err(e) => self.set_error(format!("Couldn't use that icon: {e:#}")),
+        }
+    }
+
+    fn appearance_section(&mut self, ui: &mut Ui) {
+        ui.heading("Appearance");
+        ui.add_space(4.0);
+        let custom = self.config.tray.icon == CUSTOM_ICON;
+        let selected = if custom {
+            "Custom file"
+        } else {
+            TRAY_PRESETS
+                .iter()
+                .find(|p| p.name == self.config.tray.icon)
+                .map_or("Unknown", |p| p.label)
+        };
+        let mut pick_file = false;
+        ui.horizontal(|ui| {
+            field_label(ui, "Tray icon");
+            egui::ComboBox::from_id_salt("tray_icon")
+                .width(FIELD_WIDTH - 70.0 - ui.spacing().item_spacing.x)
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    for preset in TRAY_PRESETS {
+                        ui.selectable_value(
+                            &mut self.config.tray.icon,
+                            preset.name.into(),
+                            preset.label,
+                        );
+                    }
+                    if ui.selectable_label(custom, "Custom file…").clicked() {
+                        if self.config.tray.custom_icon.is_empty() {
+                            pick_file = true; // nothing to switch back to yet
+                        } else {
+                            self.config.tray.icon = CUSTOM_ICON.into();
+                        }
+                    }
+                });
+            if ui.button("Browse…").clicked() {
+                pick_file = true;
+            }
+        });
+        if pick_file {
+            self.choose_custom_icon();
+        }
+        indented(ui, |ui| {
+            ui.weak(if self.config.tray.icon == CUSTOM_ICON {
+                "Your .ico file, shown as is."
+            } else {
+                "Follows the taskbar's light or dark theme."
+            });
+        });
+    }
+
     fn footer(&mut self, ui: &mut Ui) {
         if let Some(e) = &self.save_error {
             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -297,6 +370,10 @@ impl eframe::App for SettingsApp {
             ui.separator();
             ui.add_space(8.0);
             self.output_section(ui);
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+            self.appearance_section(ui);
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 self.footer(ui);
             });

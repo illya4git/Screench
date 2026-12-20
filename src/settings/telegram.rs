@@ -247,7 +247,7 @@ impl TelegramSection {
                 ui.weak("Checking…");
             }
             BotState::Valid(user) => {
-                ui.label(format!("✔ Bot {}", user.handle()));
+                ui.label(format!("Bot: {}", user.handle()));
             }
             BotState::Invalid(e) => {
                 ui.colored_label(error_color, e);

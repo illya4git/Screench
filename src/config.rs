@@ -7,6 +7,7 @@ use chrono::format::{Item, StrftimeItems};
 use serde::{Deserialize, Serialize};
 
 use crate::hotkey::Hotkey;
+use crate::resources;
 
 pub const DEFAULT_CONFIG: &str = r#"# Screench configuration.
 # Hotkeys: modifiers Ctrl, Alt, Shift, Win joined with "+", then one key.
@@ -29,6 +30,14 @@ directory = ""
 # are added if the name is taken.
 filename = "%Y-%m-%d_%H-%M-%S"
 
+[tray]
+# Tray icon: "brackets" (default), "battery", "bluetooth", "ethernet",
+# "sound", "update", "wifi", or "custom" to use custom_icon (an .ico file,
+# shown as is; a relative path is inside this folder). Settings copies a
+# chosen file here and fills both in.
+icon = "brackets"
+custom_icon = ""
+
 [telegram]
 # Send every shot as a PNG file to a private chat with a Telegram bot.
 # Easiest to set up in Settings, which fills in chat_id for you.
@@ -44,6 +53,7 @@ chat_id = 0
 pub struct Config {
     pub hotkeys: Hotkeys,
     pub output: Output,
+    pub tray: Tray,
     pub telegram: Telegram,
 }
 
@@ -62,6 +72,56 @@ pub struct Output {
     pub file: bool,
     pub directory: String,
     pub filename: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tray {
+    /// A preset name from `resources::TRAY_PRESETS`, or `CUSTOM_ICON`.
+    pub icon: String,
+    pub custom_icon: String,
+}
+
+pub const CUSTOM_ICON: &str = "custom";
+
+impl Default for Tray {
+    fn default() -> Self {
+        Tray {
+            icon: resources::TRAY_PRESETS[0].name.into(),
+            custom_icon: String::new(),
+        }
+    }
+}
+
+/// What the tray should show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrayIcon {
+    Preset(&'static resources::TrayPreset),
+    File(PathBuf),
+}
+
+impl Tray {
+    /// Resolve against the app folder, which holds copied custom icons.
+    pub fn resolve(&self, app_dir: &Path) -> Result<TrayIcon> {
+        if self.icon == CUSTOM_ICON {
+            let file = self.custom_icon.trim();
+            if file.is_empty() {
+                bail!("tray.icon is \"custom\" but tray.custom_icon is empty");
+            }
+            return Ok(TrayIcon::File(app_dir.join(file)));
+        }
+        match resources::tray_preset(&self.icon) {
+            Some(p) => Ok(TrayIcon::Preset(p)),
+            None => {
+                let names: Vec<_> = resources::TRAY_PRESETS.iter().map(|p| p.name).collect();
+                bail!(
+                    "tray.icon \"{}\" is not one of: {}, {CUSTOM_ICON}",
+                    self.icon,
+                    names.join(", ")
+                )
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -226,6 +286,7 @@ impl Config {
         if self.output.file {
             self.output.directory()?;
         }
+        self.tray.resolve(Path::new(""))?;
         Ok(())
     }
 }
@@ -289,6 +350,22 @@ mod tests {
         assert_eq!(c.telegram.target().unwrap().chat_id, 42);
         c.telegram.enabled = false;
         assert_eq!(c.telegram.target(), None);
+    }
+
+    #[test]
+    fn tray_icon_choice() {
+        let dir = Path::new("C:/app");
+        let mut t = Tray::default();
+        assert!(matches!(t.resolve(dir).unwrap(), TrayIcon::Preset(p) if p.name == "brackets"));
+        t.icon = "nope".into();
+        assert!(t.resolve(dir).unwrap_err().to_string().contains("brackets"));
+        t.icon = CUSTOM_ICON.into();
+        assert!(t.resolve(dir).is_err(), "custom needs a file");
+        t.custom_icon = "tray-custom-1.png".into();
+        assert_eq!(
+            t.resolve(dir).unwrap(),
+            TrayIcon::File(dir.join("tray-custom-1.png"))
+        );
     }
 
     #[test]

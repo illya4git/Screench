@@ -4,4 +4,6 @@ target = "x86_64-pc-windows-msvc"
 # Link the C runtime statically, so screench.exe doesn't need the Visual C++
 # Redistributable (VCRUNTIME140.dll), which clean Windows installs lack.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+# Microsoft ships the static CRT without its debug symbols; lld-link warns
+# about that (LNK4099) on every debug build. Harmless, so silenced.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/ignore:4099"]

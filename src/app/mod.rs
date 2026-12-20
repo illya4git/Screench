@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_QUIT,
 };
 
-use crate::config::{self, Action, Config};
+use crate::config::{self, Action, Config, TrayIcon};
 use crate::errors;
 use crate::output::{Shot, Worker};
 use crate::paths::Paths;
@@ -74,9 +74,17 @@ impl App {
         match parsed {
             Ok(new) => {
                 let hotkeys_changed = new.hotkeys != self.config.hotkeys;
+                let tray_changed = new.tray != self.config.tray;
                 self.config = new;
                 if hotkeys_changed || startup {
                     self.hotkeys.replace(&self.config.hotkeys);
+                }
+                let icon = self.tray_icon();
+                if tray_changed
+                    && let Some(tray) = &mut self.tray
+                    && let Err(e) = tray.set_icon(icon)
+                {
+                    tracing::error!("changing the tray icon failed: {e:#}");
                 }
                 if !startup {
                     tracing::info!("config reloaded");
@@ -116,11 +124,19 @@ impl App {
         Flow::Continue
     }
 
+    /// The configured tray icon (the config was validated, so it resolves).
+    fn tray_icon(&self) -> TrayIcon {
+        self.config
+            .tray
+            .resolve(&self.paths.dir)
+            .unwrap_or(TrayIcon::Preset(&crate::resources::TRAY_PRESETS[0]))
+    }
+
     fn ensure_tray(&mut self, taskbar_recreated: bool) {
         let result = match &mut self.tray {
             Some(tray) if taskbar_recreated => tray.add(),
             Some(_) => Ok(()),
-            None => Tray::new(self.hwnd).map(|t| self.tray = Some(t)),
+            None => Tray::new(self.hwnd, self.tray_icon()).map(|t| self.tray = Some(t)),
         };
         if let Err(e) = result {
             // Explorer may not be up yet; TaskbarCreated will bring us back.

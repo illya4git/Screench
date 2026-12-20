@@ -23,7 +23,7 @@ fn rc_source(root: &Path) -> String {
         .map(u16::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let icons: String = resources::ICONS
+    let icons: String = resources::icons()
         .iter()
         .map(|(id, file)| {
             let path = root.join(file).display().to_string().replace('\\', "\\\\");
