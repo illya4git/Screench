@@ -3,6 +3,7 @@
 
 mod app;
 mod config;
+mod errors;
 mod geom;
 mod hotkey;
 mod output;
@@ -12,8 +13,12 @@ mod win;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
+use std::path::Path;
+
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::time::ChronoLocal;
-use tracing_subscriber::fmt::writer::MakeWriterExt;
+use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
+use tracing_subscriber::prelude::*;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
@@ -21,24 +26,40 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::core::w;
 
-fn init_logging(dir: &std::path::Path) -> tracing_appender::non_blocking::WorkerGuard {
+const LOG_FILE: &str = "screench.log";
+const OLD_LOG_FILE: &str = "screench.old.log";
+const LOG_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Keep the log bounded: past the limit, the current log becomes the old one.
+fn rotate_log(dir: &Path) {
+    let log = dir.join(LOG_FILE);
+    if std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
+        let _ = std::fs::rename(&log, dir.join(OLD_LOG_FILE));
+    }
+}
+
+fn init_logging(dir: &Path) -> tracing_appender::non_blocking::WorkerGuard {
+    rotate_log(dir);
     let (file, guard) =
-        tracing_appender::non_blocking(tracing_appender::rolling::never(dir, "screench.log"));
-    let builder = tracing_subscriber::fmt()
+        tracing_appender::non_blocking(tracing_appender::rolling::never(dir, LOG_FILE));
+    let (writer, level) = if cfg!(debug_assertions) {
+        (
+            BoxMakeWriter::new(file.and(std::io::stderr)),
+            LevelFilter::DEBUG,
+        )
+    } else {
+        (BoxMakeWriter::new(file), LevelFilter::INFO)
+    };
+    let fmt = tracing_subscriber::fmt::layer()
         .with_ansi(false)
         .with_target(false)
-        .with_timer(ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".into()));
-    if cfg!(debug_assertions) {
-        builder
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(file.and(std::io::stderr))
-            .init();
-    } else {
-        builder
-            .with_max_level(tracing::Level::INFO)
-            .with_writer(file)
-            .init();
-    }
+        .with_timer(ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".into()))
+        .with_writer(writer)
+        .with_filter(level);
+    tracing_subscriber::registry()
+        .with(fmt)
+        .with(errors::RecentErrorsLayer)
+        .init();
     guard
 }
 
@@ -83,11 +104,7 @@ fn run() -> Result<ExitCode> {
     };
 
     tracing::info!("Screench {} starting", env!("CARGO_PKG_VERSION"));
-    let config = config::load(&dir.join("config.toml")).unwrap_or_else(|e| {
-        tracing::error!("config error, using defaults: {e:#}");
-        config::Config::default()
-    });
-    app::run(config)?;
+    app::run(&dir, dir.join(LOG_FILE))?;
     Ok(ExitCode::SUCCESS)
 }
 

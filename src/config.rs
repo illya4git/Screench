@@ -177,19 +177,23 @@ pub fn app_dir() -> Result<PathBuf> {
         .join("Screench"))
 }
 
-/// Read the config, creating it with defaults if missing.
-pub fn load(path: &Path) -> Result<Config> {
+/// Create the config file with defaults if it doesn't exist.
+pub fn ensure_exists(path: &Path) -> Result<()> {
     if !path.exists() {
         std::fs::write(path, DEFAULT_CONFIG)
             .with_context(|| format!("creating {}", path.display()))?;
     }
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let config: Config =
-        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-    config
-        .validate()
-        .with_context(|| format!("in {}", path.display()))?;
+    Ok(())
+}
+
+pub fn read(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+/// Parse and validate config text.
+pub fn parse(text: &str) -> Result<Config> {
+    let config: Config = toml::from_str(text)?;
+    config.validate()?;
     Ok(config)
 }
 
